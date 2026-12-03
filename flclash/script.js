@@ -1,5 +1,5 @@
 function main(config) {
-  const proxyName = "us.qq";
+  const proxyName = "us.lodi";
   const groupNames = ["OpenAI", "Google"];
   const customRules = [
     "DOMAIN-KEYWORD,dmm,JP",
