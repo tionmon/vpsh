@@ -25,6 +25,27 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
+# 读取交互输入 (同时兼容 bash <(curl ...) 与 curl | bash)
+prompt_read() {
+    local prompt_text="$1"
+    local var_name="$2"
+    if [ -r /dev/tty ]; then
+        read -r -p "$prompt_text" "$var_name" < /dev/tty
+    else
+        read -r -p "$prompt_text" "$var_name"
+    fi
+}
+
+# 检测提权前缀
+if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+    SUDO=""
+elif command -v sudo &> /dev/null; then
+    SUDO="sudo"
+else
+    print_error "当前不是 root 用户且未安装 sudo，请使用 root 运行或先安装 sudo"
+    exit 1
+fi
+
 # ============================================
 # 0. 预输入 - 安装目录
 # ============================================
@@ -33,15 +54,15 @@ echo -e "${GREEN}  WUD (What's Up Docker) 一键安装${NC}"
 echo -e "${GREEN}========================================${NC}"
 echo ""
 
-read -p "请输入安装目录 [默认: /home/docker/wud]: " INSTALL_DIR
+prompt_read "请输入安装目录 [默认: /home/docker/wud]: " INSTALL_DIR
 INSTALL_DIR=${INSTALL_DIR:-/home/docker/wud}
 
 # 检测目录是否存在且不为空
-if [ -d "$INSTALL_DIR" ] && [ "$(ls -A $INSTALL_DIR)" ]; then
+if [ -d "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]; then
     print_warn "目录 $INSTALL_DIR 已存在且不为空!"
     ls -lh "$INSTALL_DIR"
     echo ""
-    read -p "是否继续安装? (y/N): " CONTINUE
+    prompt_read "是否继续安装? (y/N): " CONTINUE
     if [[ ! "$CONTINUE" =~ ^[Yy]$ ]]; then
         print_info "安装已取消"
         exit 0
@@ -52,11 +73,26 @@ print_info "安装目录: $INSTALL_DIR"
 echo ""
 
 # ============================================
-# 1. 安装必要工具
+# 1. 检查必要工具 (不再执行全系统 full-upgrade)
 # ============================================
-print_info "正在更新系统并安装必要工具..."
-apt update -y && apt full-upgrade -y && apt install -y curl wget sudo unzip tar
-print_info "必要工具安装完成"
+if ! command -v curl &> /dev/null; then
+    print_info "未检测到 curl，正在安装..."
+    if command -v apt-get &> /dev/null; then
+        $SUDO apt-get update -y && $SUDO apt-get install -y curl
+    elif command -v dnf &> /dev/null; then
+        $SUDO dnf install -y curl
+    elif command -v yum &> /dev/null; then
+        $SUDO yum install -y curl
+    elif command -v apk &> /dev/null; then
+        $SUDO apk add --no-cache curl
+    else
+        print_error "未找到受支持的包管理器，请手动安装 curl 后重试"
+        exit 1
+    fi
+    print_info "curl 安装完成"
+else
+    print_info "检测到 curl 已安装"
+fi
 echo ""
 
 # ============================================
@@ -66,29 +102,47 @@ if command -v docker &> /dev/null; then
     print_info "检测到 Docker 已安装"
     docker --version
 else
-    print_warn "未检测到 Docker,开始安装..."
-    
+    print_warn "未检测到 Docker，开始安装..."
+
     # 检测是否为中国大陆
     print_info "正在检测网络位置..."
     if curl -s --connect-timeout 3 https://www.google.com > /dev/null 2>&1; then
-        print_info "检测到非中国大陆网络,使用官方源安装 Docker..."
-        curl -fsSL https://get.docker.com | bash -s docker
+        print_info "检测到非中国大陆网络，使用官方源安装 Docker..."
+        curl -fsSL https://get.docker.com | $SUDO bash -s docker
     else
-        print_info "检测到中国大陆网络,使用阿里云镜像安装 Docker..."
-        curl -fsSL https://get.docker.com | bash -s docker --mirror Aliyun
+        print_info "检测到中国大陆网络，使用阿里云镜像安装 Docker..."
+        curl -fsSL https://get.docker.com | $SUDO bash -s docker --mirror Aliyun
     fi
-    
+
     # 启用 Docker 服务
-    sudo systemctl enable docker
-    sudo systemctl start docker
-    
+    if command -v systemctl &> /dev/null; then
+        $SUDO systemctl enable docker
+        $SUDO systemctl start docker
+    fi
+
     print_info "Docker 安装完成"
     docker --version
 fi
 
+# 确定调用 Docker 的命令前缀 (当前用户无权访问 docker.sock 时自动提权)
+if docker info &> /dev/null; then
+    DOCKER_CMD="docker"
+else
+    DOCKER_CMD="${SUDO:+$SUDO }docker"
+fi
+
 # 检测 Docker Compose
-if ! command -v docker compose &> /dev/null && ! command -v docker-compose &> /dev/null; then
-    print_warn "未检测到 Docker Compose,请确保 Docker 版本包含 Compose 插件"
+if $DOCKER_CMD compose version &> /dev/null; then
+    COMPOSE_CMD="$DOCKER_CMD compose"
+elif command -v docker-compose &> /dev/null; then
+    if [ "$DOCKER_CMD" = "docker" ]; then
+        COMPOSE_CMD="docker-compose"
+    else
+        COMPOSE_CMD="$SUDO docker-compose"
+    fi
+else
+    print_error "未检测到 docker compose 或 docker-compose，请先安装 Docker Compose 插件"
+    exit 1
 fi
 
 echo ""
@@ -97,7 +151,10 @@ echo ""
 # 3. 创建安装目录和 compose 文件
 # ============================================
 print_info "创建安装目录: $INSTALL_DIR"
-mkdir -p "$INSTALL_DIR"
+$SUDO mkdir -p "$INSTALL_DIR"
+if [ -n "$SUDO" ] && [ ! -w "$INSTALL_DIR" ]; then
+    $SUDO chown "$(id -u):$(id -g)" "$INSTALL_DIR"
+fi
 cd "$INSTALL_DIR"
 
 print_info "创建 docker-compose.yaml 文件..."
@@ -109,8 +166,9 @@ services:
     image: getwud/wud:latest
     container_name: wud
     restart: unless-stopped
-#    ports:
-#      - "3000:3000"
+    # 如需开启 Web UI，可取消下方注释 (建议仅监听本地后通过反代访问)
+    # ports:
+    #   - "127.0.0.1:3000:3000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./store:/store
@@ -120,7 +178,7 @@ services:
       # 本机 Docker watcher
       - WUD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock
 
-      # 关键: 默认不监控任何容器
+      # 关键: 默认不监控任何容器 (需在容器上添加 wud.watch=true)
       - WUD_WATCHER_LOCAL_WATCHBYDEFAULT=false
 
       # 每 12 小时扫描一次
@@ -128,6 +186,10 @@ services:
 
       # 自动更新 + 更新后清理旧镜像
       - WUD_TRIGGER_DOCKER_AUTO_PRUNE=true
+
+      # 关键: 默认不自动关联所有已监控容器
+      # 仅对显式添加了 wud.trigger.include=docker.auto 的容器执行自动更新
+      - WUD_TRIGGER_DOCKER_AUTO_INCLUDEBYDEFAULT=false
 EOF
 
 print_info "docker-compose.yaml 文件创建成功"
@@ -137,23 +199,14 @@ echo ""
 # 4. 启动 WUD
 # ============================================
 print_info "正在启动 WUD 容器..."
-
-# 尝试使用 docker compose 或 docker-compose
-if command -v docker &> /dev/null && docker compose version &> /dev/null; then
-    docker compose up -d
-elif command -v docker-compose &> /dev/null; then
-    docker-compose up -d
-else
-    print_error "无法找到 docker compose 或 docker-compose 命令"
-    exit 1
-fi
+$COMPOSE_CMD up -d
 
 echo ""
 print_info "WUD 容器启动成功!"
 
 # 检查容器状态
 sleep 2
-docker ps -a | grep wud
+$DOCKER_CMD ps -a --filter "name=^/wud$"
 
 echo ""
 echo -e "${GREEN}========================================${NC}"
@@ -176,6 +229,9 @@ echo -e "   ${YELLOW}labels:${NC}"
 echo -e "   ${YELLOW}  - \"wud.watch=true\"${NC}"
 echo -e "   ${YELLOW}  - \"wud.trigger.include=docker.auto\"${NC}"
 echo ""
+echo -e "💡 ${YELLOW}提示:${NC} 若监控 Docker Hub 的 ${YELLOW}:latest${NC} 等浮动标签镜像，请同时添加:"
+echo -e "   ${YELLOW}  - \"wud.watch.digest=true\"${NC}"
+echo ""
 echo -e "${YELLOW}常用命令:${NC}"
 echo -e "  查看日志: ${GREEN}docker logs -f wud${NC}"
 echo -e "  重启容器: ${GREEN}docker restart wud${NC}"
@@ -183,4 +239,3 @@ echo -e "  停止容器: ${GREEN}docker stop wud${NC}"
 echo -e "  启动容器: ${GREEN}docker start wud${NC}"
 echo ""
 echo -e "${GREEN}========================================${NC}"
-
