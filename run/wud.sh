@@ -57,6 +57,29 @@ echo ""
 prompt_read "请输入安装目录 [默认: /home/docker/wud]: " INSTALL_DIR
 INSTALL_DIR=${INSTALL_DIR:-/home/docker/wud}
 
+prompt_read "请输入 WUD 管理员用户名 [默认: admin]: " ADMIN_USER
+ADMIN_USER=${ADMIN_USER:-admin}
+
+prompt_read "请输入 WUD 管理员密码 [留空自动生成]: " ADMIN_PASS
+if [ -z "$ADMIN_PASS" ]; then
+    ADMIN_PASS=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 20 || true)
+    if [ ${#ADMIN_PASS} -lt 12 ]; then
+        ADMIN_PASS=$(openssl rand -hex 12 2>/dev/null || date +%s%N | sha256sum | head -c 20)
+    fi
+fi
+
+# 转义 compose 双引号字符串中的特殊字符 (\, ", $)
+escape_compose_val() {
+    local val="$1"
+    val=${val//\\/\\\\}
+    val=${val//\"/\\\"}
+    val=${val//\$/\$\$}
+    printf '%s' "$val"
+}
+
+ADMIN_USER_ESCAPED=$(escape_compose_val "$ADMIN_USER")
+ADMIN_PASS_ESCAPED=$(escape_compose_val "$ADMIN_PASS")
+
 # 检测目录是否存在且不为空
 if [ -d "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]; then
     print_warn "目录 $INSTALL_DIR 已存在且不为空!"
@@ -158,7 +181,7 @@ fi
 cd "$INSTALL_DIR"
 
 print_info "创建 docker-compose.yaml 文件..."
-cat > docker-compose.yaml <<'EOF'
+cat > docker-compose.yaml <<EOF
 # version: "3.8"
 
 services:
@@ -174,6 +197,10 @@ services:
       - ./store:/store
     environment:
       - TZ=Asia/Shanghai
+
+      # 管理员认证 (WUD 9.x 强制要求)
+      - "WUD_AUTH_ADMIN_USER=${ADMIN_USER_ESCAPED}"
+      - "WUD_AUTH_ADMIN_PASSWORD=${ADMIN_PASS_ESCAPED}"
 
       # 本机 Docker watcher
       - WUD_WATCHER_LOCAL_SOCKET=/var/run/docker.sock
@@ -191,6 +218,7 @@ services:
       # 仅对显式添加了 wud.trigger.include=docker.auto 的容器执行自动更新
       - WUD_TRIGGER_DOCKER_AUTO_INCLUDEBYDEFAULT=false
 EOF
+chmod 600 docker-compose.yaml
 
 print_info "docker-compose.yaml 文件创建成功"
 echo ""
@@ -215,6 +243,8 @@ echo -e "${GREEN}========================================${NC}"
 echo ""
 echo -e "安装目录: ${YELLOW}$INSTALL_DIR${NC}"
 echo -e "配置文件: ${YELLOW}$INSTALL_DIR/docker-compose.yaml${NC}"
+echo -e "管理员账号: ${YELLOW}$ADMIN_USER${NC}"
+echo -e "管理员密码: ${YELLOW}$ADMIN_PASS${NC}"
 echo ""
 echo -e "${YELLOW}使用说明:${NC}"
 echo ""
