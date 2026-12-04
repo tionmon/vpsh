@@ -1,0 +1,54 @@
+# 私人副本中填写节点链接里的凭据，再加载本配置。
+proxies:
+  - name: HK.al
+    type: vless
+    server: alcnhk.bbql.de
+    port: 12101
+    uuid: "REPLACE_HK_UUID"
+    network: tcp
+    flow: xtls-rprx-vision
+    tls: true
+    servername: www.msi.com
+    client-fingerprint: ios
+    reality-opts:
+      public-key: "REPLACE_HK_PUBLIC_KEY"
+      short-id: "REPLACE_HK_SHORT_ID"
+    skip-cert-verify: true
+    udp: true
+
+  - name: US.mega
+    type: anytls
+    server: bw7.quwa.cc
+    port: 25729
+    password: "REPLACE_US_MEGA_PASSWORD"
+    sni: bw7.quwa.cc
+    alpn: [h2, http/1.1]
+    client-fingerprint: chrome
+    skip-cert-verify: true
+    udp: true
+
+  - name: US.lodi
+    type: ss
+    server: bagela02new.56789123.xyz
+    port: 13101
+    cipher: aes-128-gcm
+    password: "REPLACE_US_LODI_PASSWORD"
+    dialer-proxy: US
+    udp: true
+
+group-members:
+  HK: [HK.al]
+  US: [US.mega]
+  OpenAI: [US.lodi]
+  Google: [US.lodi]
+
+dns:
+  proxy-server-nameserver-policy:
+    alcnhk.bbql.de: [192.168.1.1]
+    bw7.quwa.cc: [192.168.1.1]
+
+priority-rules:
+  - DOMAIN-KEYWORD,dmm,JP
+  - GEOSITE,category-ai-!cn,OpenAI
+  - GEOSITE,private,DIRECT
+  - GEOIP,LAN,DIRECT,no-resolve
