@@ -1,0 +1,16 @@
+# 组名不区分大小写。仅管理可以手动选择成员的策略组。
+fallback_nodes: [HK.al, US.mega]
+exclude_groups: [Bilibili, DIRECT]
+
+# 从每个地区轮换抽取普通订阅节点。链式出口和兜底节点不参与统计。
+sample_groups: [HK, JP, SG, TW, US]
+samples_per_group: 3
+minimum_samples: 6
+failure_percent: 70
+recovery_percent: 70
+consecutive_rounds: 2
+
+timeout_ms: 5000
+probe_urls:
+  - https://www.gstatic.com/generate_204
+  - https://cp.cloudflare.com/generate_204

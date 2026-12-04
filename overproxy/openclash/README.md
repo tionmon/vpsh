@@ -44,7 +44,7 @@
      SAFE_PATHS=/usr/share/openclash:/etc/ssl /etc/openclash/core/clash_meta -t -d /etc/openclash -f "$check_dir/LinkCube.yaml"
    ```
 
-4. 校验通过后，在 `/etc/openclash/custom/openclash_custom_overwrite.sh` 的 `exit 0` 前加入下面的调用。保留文件里其他自定义内容。**x2 已经有调用 `linkcube_nodes.rb` 的 LinkCube 区块**，迁移到本仓库版本时，用下面的区块替换该区块。
+4. 校验通过后，在 `/etc/openclash/custom/openclash_custom_overwrite.sh` 的 `exit 0` 前加入下面的调用。保留文件里其他自定义内容。旧版安装若已有调用 `linkcube_nodes.rb` 的 LinkCube 区块，将该区块替换为下面的内容。x2 已使用这个入口。
 
    ```sh
    if [ "${CONFIG_FILE##*/}" = "LinkCube.yaml" ]; then
@@ -53,3 +53,23 @@
    ```
 
 5. 在 OpenClash 中应用 LinkCube 配置。打开策略组面板，检查节点是否出现在上表对应的组中，再到规则面板核对前四条规则。此后 LinkCube 订阅更新并重新生成运行配置时，会再次执行该覆写。
+
+## 大范围节点超时的自动兜底
+
+[fallback.yaml](fallback.yaml) 控制检测范围、阈值和兜底顺序，[fallback.py](fallback.py) 通过本机 Mihomo 控制接口执行测速和切换。将这两个文件放到 `/etc/openclash/custom/`，再用上面的 `apply.rb` 重新应用配置。它会给每个可手动选择的策略组补入两个兜底节点，跳过 `Bilibili` 和 `DIRECT`。脚本仅在 OpenClash 启用且当前配置为 `LinkCube.yaml` 时运行。
+
+- **判定故障**。每两分钟从 HK、JP、SG、TW、US 各轮换抽取最多 3 个普通节点，排除兜底节点。先测 Google，再用 Cloudflare 复核失败项。至少有 6 个样本、连续两轮至少 70% 失败，才触发全局切换。控制接口报错会中止本轮。
+- **选择出口**。优先选择实测可用的 `HK.al`，其次是 `US.mega`。两者都不可用时保留当前选择。兜底期间每轮重新检查出口，可从香港切到美国，也可在香港恢复后切回。
+- **恢复和手动调整**。连续两轮至少 70% 的普通样本可用，就恢复各组故障前的选择。期间发现某组已由用户切换时，会保留该组的选择。状态保存在 `/etc/openclash/custom/.linkcube-fallback-state.json`，可跨重启恢复。Bilibili 若手动选了其他策略组，会跟随该组的出口。
+
+脚本需要 Python 3、PyYAML、curl 和 OpenWrt 的 cron。先执行只读检测，输出普通节点的成功数及两个兜底节点的可用状态。
+
+```sh
+python3 /etc/openclash/custom/fallback.py --check
+```
+
+将下面一行加入路由器的 root crontab，然后执行 `/etc/init.d/cron enable` 和 `/etc/init.d/cron restart`。可用 `logread -e linkcube-fallback` 查看检测、切换和恢复记录。
+
+```cron
+*/2 * * * * /usr/bin/python3 /etc/openclash/custom/fallback.py 2>&1 | /usr/bin/logger -t linkcube-fallback
+```

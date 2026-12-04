@@ -14,6 +14,18 @@ overlay.fetch("group-members").each do |name, additions|
   group["proxies"] = group.fetch("proxies") | additions
 end
 
+fallback_path = File.join(File.dirname(overlay_path), "fallback.yaml")
+if File.file?(fallback_path)
+  fallback = YAML.safe_load_file(fallback_path)
+  excluded = fallback.fetch("exclude_groups").map(&:downcase)
+  groups.each_value do |group|
+    next unless group["type"] == "select"
+    next if excluded.include?(group.fetch("name").downcase)
+
+    group["proxies"] = Array(group["proxies"]) | fallback.fetch("fallback_nodes")
+  end
+end
+
 proxies = config.fetch("proxies")
 nodes.each do |node|
   index = proxies.index { |entry| entry["name"] == node.fetch("name") }
