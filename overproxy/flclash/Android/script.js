@@ -44,8 +44,28 @@ function main(config) {
     { name: "US", proxies: ["us.dmit"] }
   ];
 
+  const nodeDnsServers = [
+    "https://223.5.5.5/dns-query",
+    "https://1.12.12.12/dns-query"
+  ];
+
   config.proxies = config.proxies || [];
   config["proxy-groups"] = config["proxy-groups"] || [];
+  config.dns = config.dns || {};
+
+  if (
+    !Array.isArray(config.dns["proxy-server-nameserver"]) ||
+    config.dns["proxy-server-nameserver"].length === 0
+  ) {
+    config.dns["proxy-server-nameserver"] = [...nodeDnsServers];
+  }
+
+  config.dns["proxy-server-nameserver-policy"] = {
+    ...(config.dns["proxy-server-nameserver-policy"] || {}),
+    ...Object.fromEntries(
+      customProxies.map(proxy => [proxy.server, [...nodeDnsServers]])
+    )
+  };
 
   for (const proxy of customProxies) {
     const proxyIndex = config.proxies.findIndex(
